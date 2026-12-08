@@ -38,6 +38,7 @@
   }
 
   * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
   html { -webkit-text-size-adjust: 100%; }
   body { margin: 0; background: var(--bg); color: var(--fg); font-family: var(--body); font-size: 17px; line-height: 1.55; }
   a { color: var(--link); }
@@ -139,6 +140,15 @@
   .target-box .big { font-family: var(--display); font-size: 1.5rem; font-weight: 700; margin: 0; line-height: 1.2; }
   .target-box ol { margin: 0; padding-left: 1.3rem; display: grid; gap: .3rem; }
 
+  .jump { color: var(--pine-fg); font-weight: 800; text-decoration: underline; text-underline-offset: 3px; width: fit-content; }
+  .comida-list { margin: 0; padding-left: 1.6rem; display: grid; gap: .1rem; }
+  .comida-list li { padding: .45rem 0; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+  .comida-list li:last-child { border-bottom: 0; }
+  .comida-list .item { display: flex; align-items: baseline; justify-content: space-between; gap: .6rem; }
+  .comida-list .que { font-weight: 700; }
+  .comida-list .quien { color: var(--muted); }
+  .comida-list li.mine { background: var(--mine); border-radius: 8px; }
+
   footer {
     text-align: center; color: var(--muted); font-size: .85rem; padding-block: 0 1.5rem;
     padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px));
@@ -160,6 +170,7 @@
       <span class="amt">$1,000</span>
       <span class="lbl">pesos por regalo. Elige opciones que entren en ese presupuesto.</span>
     </div>
+    <a class="jump" href="#comida">🍽️ ¿Qué te toca llevar a la comida de Navidad?</a>
   </div>
 </header>
 
@@ -227,6 +238,37 @@
       </label>
       <div id="grupos"></div>
       <p class="no-match" id="no-match"></p>
+    </div>
+  </section>
+
+  <section id="comida" aria-labelledby="comida-title">
+    <div class="list-head">
+      <h2 id="comida-title">La comida de Navidad</h2>
+      <p class="hint">Escribe qué te toca llevar para que no se repita nada. Si llevas dos cosas, agrégalas una por una. Abajo está lo que lleva cada quien.</p>
+    </div>
+    <form class="sheet" id="form-comida" novalidate style="margin-top:.9rem">
+      <label for="c-quien"><span>¿Quién eres? <span class="sub">(tu nombre o tu familia)</span></span>
+        <input type="text" id="c-quien" autocomplete="off" maxlength="60" placeholder="Por ejemplo: Neyra Nazarrett">
+      </label>
+      <label for="c-que">¿A ti qué te toca llevar?
+        <input type="text" id="c-que" autocomplete="off" maxlength="140" placeholder="Por ejemplo: ensalada de manzana">
+      </label>
+      <p class="err" id="err-comida" aria-live="polite"></p>
+      <div class="row">
+        <button type="submit" class="btn btn-main" id="c-save">Agregar a la lista</button>
+      </div>
+      <p class="status" id="c-status" aria-live="polite"></p>
+    </form>
+    <div class="sheet" style="margin-top:.9rem">
+      <div class="list-head">
+        <p class="label">Lo que lleva cada quien</p>
+        <div class="row">
+          <button type="button" class="btn btn-ghost" id="c-refresh" style="padding:.45rem .9rem;font-size:.9rem">Actualizar</button>
+          <button type="button" class="btn btn-ghost" id="c-copy" style="padding:.45rem .9rem;font-size:.9rem">Copiar para WhatsApp</button>
+        </div>
+      </div>
+      <ol class="comida-list" id="comida-list"></ol>
+      <p class="empty-state" id="comida-state">Cargando la lista de la comida…</p>
     </div>
   </section>
 </main>
@@ -576,6 +618,121 @@
   });
 
   load(false);
+
+  /* ---------- comida de Navidad: /intercambio/comida/<itemId> = { quien, que, dueno, creado } ---------- */
+  var COMIDA_PATH = '/intercambio/comida';
+  function comidaUrl(id) { return DB_URL + COMIDA_PATH + (id ? '/' + encodeURIComponent(id) : '') + '.json'; }
+  var COMIDA = {};
+  var cForm = document.getElementById('form-comida');
+  var cQuien = document.getElementById('c-quien');
+  var cQue = document.getElementById('c-que');
+  var cErr = document.getElementById('err-comida');
+  var cSave = document.getElementById('c-save');
+  var cStatus = document.getElementById('c-status');
+  var cList = document.getElementById('comida-list');
+  var cState = document.getElementById('comida-state');
+  var cRefresh = document.getElementById('c-refresh');
+  var cCopy = document.getElementById('c-copy');
+  try { cQuien.value = localStorage.getItem('comida-quien') || ''; } catch (e) {}
+
+  function cSetStatus(text, bad) { cStatus.textContent = text; cStatus.classList.toggle('bad', !!bad); }
+  function comidaItems() {
+    return Object.keys(COMIDA).map(function (id) { var d = COMIDA[id] || {}; return { id: id, quien: String(d.quien || '').trim(), que: String(d.que || '').trim(), dueno: d.dueno, creado: String(d.creado || '') }; })
+      .filter(function (it) { return it.que; })
+      .sort(function (a, b) { return a.creado.localeCompare(b.creado); });
+  }
+  function renderComida() {
+    var items = comidaItems();
+    cList.innerHTML = '';
+    cList.hidden = items.length === 0;
+    cCopy.hidden = items.length === 0;
+    cState.hidden = items.length > 0;
+    if (items.length === 0) { cState.textContent = 'Todavía nadie ha dicho qué lleva.'; return; }
+    items.forEach(function (it) {
+      var mine = it.dueno === myId;
+      var li = document.createElement('li');
+      if (mine) li.className = 'mine';
+      var row = document.createElement('div'); row.className = 'item';
+      var txt = document.createElement('span');
+      var q = document.createElement('span'); q.className = 'que'; q.textContent = it.que;
+      txt.appendChild(q);
+      if (it.quien) { var w = document.createElement('span'); w.className = 'quien'; w.textContent = ' · ' + it.quien; txt.appendChild(w); }
+      row.appendChild(txt);
+      if (mine || ADMIN) {
+        var del = document.createElement('button'); del.type = 'button'; del.className = 'del'; del.textContent = 'Quitar';
+        del.setAttribute('aria-label', 'Quitar ' + it.que);
+        del.addEventListener('click', function () {
+          if (del.dataset.confirm !== '1') { del.dataset.confirm = '1'; del.textContent = '¿Seguro? Toca otra vez'; return; }
+          del.disabled = true;
+          fetch(comidaUrl(it.id), { method: 'DELETE', headers: { 'Accept': 'application/json' } })
+            .then(function (r) { if (!r.ok) throw new Error('http ' + r.status); })
+            .then(loadComida)
+            .catch(function () { del.disabled = false; del.dataset.confirm = ''; del.textContent = 'Quitar'; cSetStatus('No se pudo quitar. Inténtalo otra vez.', true); });
+        });
+        row.appendChild(del);
+      }
+      li.appendChild(row);
+      cList.appendChild(li);
+    });
+  }
+  function loadComida(manual) {
+    if (manual === true) { cRefresh.disabled = true; cRefresh.textContent = 'Actualizando…'; }
+    return fetch(comidaUrl(), { headers: { 'Accept': 'application/json' }, cache: 'no-store' })
+      .then(function (r) { if (!r.ok) throw new Error('http ' + r.status); return r.json(); })
+      .then(function (data) { COMIDA = (data && typeof data === 'object') ? data : {}; renderComida(); })
+      .catch(function () {
+        cList.hidden = true; cState.hidden = false;
+        cState.textContent = 'No se pudo cargar la lista. Revisa tu conexión y toca "Actualizar".';
+      })
+      .then(function () { cRefresh.disabled = false; cRefresh.textContent = 'Actualizar'; });
+  }
+  cRefresh.addEventListener('click', function () { loadComida(true); });
+  cForm.addEventListener('input', function () { if (cStatus.textContent) cSetStatus(''); });
+
+  cForm.addEventListener('submit', function (e) {
+    e.preventDefault();
+    var quien = cQuien.value.trim(), que = cQue.value.trim();
+    cQuien.removeAttribute('aria-invalid'); cQue.removeAttribute('aria-invalid');
+    if (!quien) { cErr.textContent = 'Escribe tu nombre o el de tu familia.'; cQuien.setAttribute('aria-invalid', 'true'); cQuien.focus(); return; }
+    if (!que) { cErr.textContent = 'Escribe qué te toca llevar.'; cQue.setAttribute('aria-invalid', 'true'); cQue.focus(); return; }
+    var dup = comidaItems().filter(function (it) { return norm(it.que) === norm(que); })[0];
+    if (dup && cSave.dataset.confirm !== '1') {
+      cErr.textContent = (dup.quien || 'Alguien') + ' ya lleva "' + dup.que + '". Si de todos modos lo quieres agregar, toca el botón otra vez.';
+      cSave.dataset.confirm = '1';
+      return;
+    }
+    cErr.textContent = ''; cSave.dataset.confirm = '';
+    cSave.disabled = true; cSetStatus('Guardando…');
+    var id = 'c' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+    fetch(comidaUrl(id), { method: 'PUT', headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+      body: JSON.stringify({ quien: quien, que: que, dueno: myId, creado: new Date().toISOString() }) })
+      .then(function (r) { if (!r.ok) throw new Error('http ' + r.status); })
+      .then(function () {
+        try { localStorage.setItem('comida-quien', quien); } catch (err) {}
+        cQue.value = '';
+        cSetStatus('Listo, ya aparece en la lista. Si llevas otra cosa, escríbela y agrégala.');
+        return loadComida();
+      })
+      .catch(function () { cSetStatus('No se pudo guardar. Revisa tu conexión e inténtalo otra vez.', true); })
+      .then(function () { cSave.disabled = false; });
+  });
+  cQue.addEventListener('input', function () { cSave.dataset.confirm = ''; cErr.textContent = ''; });
+
+  /* Same format the family already uses in WhatsApp. */
+  cCopy.addEventListener('click', function () {
+    var lines = comidaItems().map(function (it, i) { return (i + 1) + '. ' + it.que + (it.quien ? ' - ' + it.quien : ''); });
+    var text = 'Copia y pega 👇🏻\nlo que te toca llevar a la comida de Navidad\n\n' + lines.join('\n');
+    function done() { cCopy.textContent = '¡Copiado!'; setTimeout(function () { cCopy.textContent = 'Copiar para WhatsApp'; }, 2000); }
+    function fallback() {
+      var ta = document.createElement('textarea'); ta.value = text; ta.setAttribute('readonly', ''); ta.style.position = 'fixed'; ta.style.opacity = '0';
+      document.body.appendChild(ta); ta.select();
+      try { document.execCommand('copy'); done(); } catch (err) {}
+      ta.remove();
+    }
+    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(done, fallback); else fallback();
+  });
+
+  loadComida();
 })();
 </script>
 </body>
